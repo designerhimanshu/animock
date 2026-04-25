@@ -1,0 +1,71 @@
+@import url('https://fonts.googleapis.com/css2?family=Megrim&display=swap');
+@import "tailwindcss";
+
+/* Custom Slider Styles */
+input[type=range] {
+  -webkit-appearance: none;
+  width: 100%;
+  height: 2px;
+  border-radius: 1px;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #555;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+input[type=range]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #555;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+/* Advanced Animations */
+
+/* Pulse twice */
+@keyframes pulse-twice {
+  0% { transform: scale(1); }
+  25% { transform: scale(1.1); }
+  50% { transform: scale(1); }
+  75% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+.animate-pulse-twice {
+  animation: pulse-twice 1s ease-in-out 2;
+}
+
+/* Glitch effect */
+@keyframes glitch {
+  0% { text-shadow: 1px 0 0 red, -1px 0 0 blue; }
+  20% { text-shadow: -1px 0 0 red, 1px 0 0 blue; }
+  40% { text-shadow: 1px 1px 0 red, -1px -1px 0 blue; }
+  60% { text-shadow: -1px 1px 0 red, 1px -1px 0 blue; }
+  80% { text-shadow: 1px 0 0 red, -1px 0 0 blue; }
+  100% { text-shadow: 0 0 0 red, 0 0 0 blue; }
+}
+.glitch {
+  animation: glitch 0.5s infinite;
+}
+
+/* Slot machine reel */
+.slot-container {
+  overflow: hidden;
+  height: 1em;
+  line-height: 1em;
+}
+.slot-reel {
+  display: flex;
+  flex-direction: column;
+  transition: transform 1s cubic-bezier(0.12, 0.8, 0.32, 1);
+}
