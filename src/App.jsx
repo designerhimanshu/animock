@@ -12,6 +12,57 @@ const gradients = [
   'radial-gradient( circle farthest-corner at 10% 20%,  rgba(20,12,239,1) 0%, rgba(198,253,249,1) 90% )'
 ]
 
+const processImage = (image, settings) => {
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  
+  const { borderRadius, borderThickness, borderColor } = settings
+  
+  canvas.width = image.width
+  canvas.height = image.height
+  
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  
+  if (borderRadius > 0) {
+    const r = Math.min(borderRadius, canvas.width / 2, canvas.height / 2)
+    ctx.beginPath()
+    ctx.moveTo(r, 0)
+    ctx.lineTo(canvas.width - r, 0)
+    ctx.quadraticCurveTo(canvas.width, 0, canvas.width, r)
+    ctx.lineTo(canvas.width, canvas.height - r)
+    ctx.quadraticCurveTo(canvas.width, canvas.height, canvas.width - r, canvas.height)
+    ctx.lineTo(r, canvas.height)
+    ctx.quadraticCurveTo(0, canvas.height, 0, canvas.height - r)
+    ctx.lineTo(0, r)
+    ctx.quadraticCurveTo(0, 0, r, 0)
+    ctx.closePath()
+    ctx.clip()
+  }
+  
+  ctx.drawImage(image, 0, 0)
+  
+  if (borderThickness > 0) {
+    const r = Math.min(borderRadius, canvas.width / 2, canvas.height / 2)
+    ctx.beginPath()
+    ctx.moveTo(r, 0)
+    ctx.lineTo(canvas.width - r, 0)
+    ctx.quadraticCurveTo(canvas.width, 0, canvas.width, r)
+    ctx.lineTo(canvas.width, canvas.height - r)
+    ctx.quadraticCurveTo(canvas.width, canvas.height, canvas.width - r, canvas.height)
+    ctx.lineTo(r, canvas.height)
+    ctx.quadraticCurveTo(0, canvas.height, 0, canvas.height - r)
+    ctx.lineTo(0, r)
+    ctx.quadraticCurveTo(0, 0, r, 0)
+    ctx.closePath()
+    
+    ctx.lineWidth = borderThickness * 2 // Stroke is centered, so double it to make visual thickness correct if clipped? Wait, if clipped, half is outside and ignored. So double it makes sense if we want the full thickness inside!
+    ctx.strokeStyle = borderColor
+    ctx.stroke()
+  }
+  
+  return canvas
+}
+
 function App() {
   const [figmaToken, setFigmaToken] = useState(localStorage.getItem('figma_token') || '')
   const [figmaLink, setFigmaLink] = useState('')
@@ -346,61 +397,135 @@ function App() {
     animationRef.current = requestAnimationFrame(animate)
   }
 
-  const exportVideo = () => {
+  const exportVideo = async (format = 'webm') => {
     if (!rendererRef.current || !currentImageUrl) return
     setExporting(true)
-
-    const canvas = rendererRef.current.domElement
-    const stream = canvas.captureStream(30)
-    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' })
-
-    const chunks = []
-    recorder.ondataavailable = (e) => chunks.push(e.data)
-    recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: 'video/webm' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'mockup-animation.webm'
-      a.click()
-      URL.revokeObjectURL(url)
-      setExporting(false)
-    }
-
-    recorder.start()
-    playAnimation(() => {
-      recorder.stop()
-    })
-  }
-
-  const exportPNG = () => {
-    if (!rendererRef.current || !currentImageUrl) return
-    const canvas = rendererRef.current.domElement
-    const dataUrl = canvas.toDataURL('image/png')
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `mockup-frame-${currentFrame}.png`
-    a.click()
-  }
-
-  const exportGIF = async () => {
-    if (!rendererRef.current || !currentImageUrl) return
-    setExporting(true)
-    setExportProgress(0)
 
     const f1 = frames[1]
     const f2 = frames[2]
-    const framesCount = 30
-    const frameImages = []
-
+    const framesCount = 60 // Match GIF for smoothness
+    
     const plane = planeRef.current
     const renderer = rendererRef.current
     const scene = sceneRef.current
     const camera = cameraRef.current
 
+    // Save original size and aspect
+    const originalWidth = renderer.domElement.width
+    const originalHeight = renderer.domElement.height
+    const originalAspect = camera.aspect
+
+    // Force High Resolution (1080p height, width based on aspect)
+    const targetHeight = 1080
+    const targetWidth = Math.round(targetHeight * (originalWidth / originalHeight))
+    
+    // Resize renderer and camera for high-res export
+    renderer.setSize(targetWidth, targetHeight, false)
+    camera.aspect = targetWidth / targetHeight
+    camera.updateProjectionMatrix()
+
+    const stream = renderer.domElement.captureStream(30)
+    
+    let mimeType = 'video/webm'
+    let extension = 'webm'
+    
+    if (format === 'mp4') {
+      if (MediaRecorder.isTypeSupported('video/mp4;codecs=h264')) {
+        mimeType = 'video/mp4;codecs=h264'
+        extension = 'mp4'
+      } else if (MediaRecorder.isTypeSupported('video/mp4')) {
+        mimeType = 'video/mp4'
+        extension = 'mp4'
+      } else {
+        alert('MP4 export is not supported by your browser. Falling back to WebM.')
+      }
+    }
+
+    const recorder = new MediaRecorder(stream, { 
+      mimeType,
+      videoBitsPerSecond: 8000000 // 8 Mbps for high quality 1080p
+    })
+    const chunks = []
+    
+    recorder.ondataavailable = (e) => chunks.push(e.data)
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: mimeType })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `mockup-animation.${extension}`
+      a.click()
+      URL.revokeObjectURL(url)
+      setExporting(false)
+    }
+
+    // Helper to draw gradients
+    const drawGradient = (ctx, gradientStr, width, height) => {
+      const gradientIndex = gradients.indexOf(gradientStr)
+      let grad = 'white'
+      const maxRadius = Math.max(width, height)
+      
+      if (gradientIndex === 0) {
+        grad = ctx.createRadialGradient(width * 0.083, height * 0.216, 0, width * 0.083, height * 0.216, maxRadius)
+        grad.addColorStop(0.131, 'rgba(252,92,125,1)')
+        grad.addColorStop(0.9, 'rgba(106,130,251,1)')
+      } else if (gradientIndex === 1) {
+        grad = ctx.createRadialGradient(width * 0.128, height * 0.28, 0, width * 0.128, height * 0.28, maxRadius)
+        grad.addColorStop(0, 'rgba(206,155,243,1)')
+        grad.addColorStop(0.9, 'rgba(142,229,247,1)')
+      } else if (gradientIndex === 2) {
+        grad = ctx.createLinearGradient(0, 0, width, height)
+        grad.addColorStop(0.094, 'rgba(114,167,232,1)')
+        grad.addColorStop(0.439, 'rgba(253,129,82,1)')
+        grad.addColorStop(0.548, 'rgba(253,129,82,1)')
+        grad.addColorStop(0.863, 'rgba(249,202,86,1)')
+      } else if (gradientIndex === 3) {
+        grad = ctx.createRadialGradient(0, height * 0.557, 0, 0, height * 0.557, 342)
+        grad.addColorStop(0, 'rgba(185,251,192,1)')
+        grad.addColorStop(0.807, 'rgba(255,214,165,1)')
+      } else if (gradientIndex === 4) {
+        grad = ctx.createLinearGradient(0, 0, width, height)
+        grad.addColorStop(0.112, 'rgba(247,237,7,1)')
+        grad.addColorStop(1.0, 'rgba(0,168,219,1)')
+      } else if (gradientIndex === 5) {
+        grad = ctx.createRadialGradient(width * 0.1, height * 0.2, 0, width * 0.1, height * 0.2, maxRadius)
+        grad.addColorStop(0, 'rgba(20,12,239,1)')
+        grad.addColorStop(0.9, 'rgba(198,253,249,1)')
+      }
+      
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, width, height)
+    }
+
+    // Setup background in Three.js scene for export at high res
+    const bgCanvas = document.createElement('canvas')
+    bgCanvas.width = targetWidth
+    bgCanvas.height = targetHeight
+    const ctx = bgCanvas.getContext('2d')
+    
+    const bgTexture = new THREE.CanvasTexture(bgCanvas)
+    const oldBg = scene.background
+    scene.background = bgTexture
+
+    recorder.start()
+
+    // Manual render loop to ensure frames are captured
     for (let i = 0; i <= framesCount; i++) {
       const progress = i / framesCount
       
+      // Draw background (cross-fade)
+      ctx.clearRect(0, 0, targetWidth, targetHeight)
+      
+      ctx.globalAlpha = 1.0
+      drawGradient(ctx, f1.bgGradient, targetWidth, targetHeight)
+      
+      ctx.globalAlpha = progress
+      drawGradient(ctx, f2.bgGradient, targetWidth, targetHeight)
+      
+      ctx.globalAlpha = 1.0 // Reset
+      
+      bgTexture.needsUpdate = true
+
       const zoomMultiplier = interpolate(f1.zoom, f2.zoom, progress)
       const actualZoom = baseZoom * zoomMultiplier
       
@@ -420,9 +545,146 @@ function App() {
 
       if (rawImageRef.current) {
         const processedCanvas = processImage(rawImageRef.current, settings)
-        
         scaleX = actualZoom * (processedCanvas.width / rawImageRef.current.width)
         scaleY = (actualZoom / imageAspect) * (processedCanvas.height / rawImageRef.current.height)
+
+        if (textureRef.current) {
+          textureRef.current.image = processedCanvas
+          textureRef.current.needsUpdate = true
+        }
+      }
+
+      plane.rotation.x = THREE.MathUtils.degToRad(settings.tiltX)
+      plane.rotation.y = THREE.MathUtils.degToRad(settings.tiltY)
+      plane.rotation.z = THREE.MathUtils.degToRad(settings.spin)
+      plane.position.x = settings.posX
+      plane.position.y = settings.posY
+      plane.scale.set(scaleX, scaleY, 1)
+
+      renderer.clear()
+      renderer.render(scene, camera)
+
+      await new Promise(resolve => setTimeout(resolve, 1000 / 30)) // 30 FPS
+    }
+
+    // Add pause at the end (30 frames = 1 second)
+    for (let i = 0; i < 30; i++) {
+      renderer.clear()
+      renderer.render(scene, camera)
+      await new Promise(resolve => setTimeout(resolve, 1000 / 30))
+    }
+
+    recorder.stop()
+    
+    // Restore scene background
+    scene.background = oldBg 
+    
+    // Restore original size and aspect
+    renderer.setSize(originalWidth, originalHeight, false)
+    camera.aspect = originalAspect
+    camera.updateProjectionMatrix()
+
+    // Restore scene state to current frame
+    const restoreSettings = frames[currentFrame]
+    const actualZoomRestore = baseZoom * restoreSettings.zoom
+    let scaleXRestore = actualZoomRestore
+    let scaleYRestore = actualZoomRestore / imageAspect
+
+    if (rawImageRef.current) {
+      const processedCanvas = processImage(rawImageRef.current, restoreSettings)
+      scaleXRestore = actualZoomRestore * (processedCanvas.width / rawImageRef.current.width)
+      scaleYRestore = (actualZoomRestore / imageAspect) * (processedCanvas.height / rawImageRef.current.height)
+      
+      if (textureRef.current) {
+        textureRef.current.image = processedCanvas
+        textureRef.current.needsUpdate = true
+      }
+    }
+
+    plane.rotation.x = THREE.MathUtils.degToRad(restoreSettings.tiltX)
+    plane.rotation.y = THREE.MathUtils.degToRad(restoreSettings.tiltY)
+    plane.rotation.z = THREE.MathUtils.degToRad(restoreSettings.spin)
+    plane.position.x = restoreSettings.posX
+    plane.position.y = restoreSettings.posY
+    plane.scale.set(scaleXRestore, scaleYRestore, 1)
+    renderer.render(scene, camera)
+  }
+
+  const exportPNG = () => {
+    if (!rendererRef.current || !currentImageUrl) return
+    const canvas = rendererRef.current.domElement
+    const dataUrl = canvas.toDataURL('image/png')
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `mockup-frame-${currentFrame}.png`
+    a.click()
+  }
+
+  const exportGIF = async () => {
+    if (!rendererRef.current || !currentImageUrl) return
+    setExporting(true)
+    setExportProgress(0)
+
+    // Load the latest image to avoid stale reference
+    const img = new Image()
+    img.src = currentImageUrl
+    await new Promise(resolve => img.onload = resolve)
+
+    const f1 = frames[1]
+    const f2 = frames[2]
+    const framesCount = 60 // Increased for smoother animation
+    const frameImages = []
+
+    const plane = planeRef.current
+    const renderer = rendererRef.current
+    const scene = sceneRef.current
+    const camera = cameraRef.current
+
+    const width = renderer.domElement.width
+    const height = renderer.domElement.height
+
+    // Cap resolution at 800px wide for faster processing
+    let exportWidth = width
+    let exportHeight = height
+    const maxWidth = 1200
+    
+    if (exportWidth > maxWidth) {
+      const scale = maxWidth / exportWidth
+      exportWidth = maxWidth
+      exportHeight = Math.round(exportHeight * scale)
+    }
+
+    const tempCanvas = document.createElement('canvas')
+    tempCanvas.width = exportWidth
+    tempCanvas.height = exportHeight
+    const tempCtx = tempCanvas.getContext('2d')
+
+    for (let i = 0; i <= framesCount; i++) {
+      const progress = i / framesCount
+      
+      const zoomMultiplier = interpolate(f1.zoom, f2.zoom, progress)
+      const actualZoom = baseZoom * zoomMultiplier
+      
+      const settings = {
+        tiltX: interpolate(f1.tiltX, f2.tiltX, progress),
+        tiltY: interpolate(f1.tiltY, f2.tiltY, progress),
+        spin: interpolate(f1.spin, f2.spin, progress),
+        posX: interpolate(f1.posX, f2.posX, progress),
+        posY: interpolate(f1.posY, f2.posY, progress),
+        borderRadius: interpolate(f1.borderRadius, f2.borderRadius, progress),
+        borderThickness: interpolate(f1.borderThickness, f2.borderThickness, progress),
+        borderColor: interpolateColor(f1.borderColor, f2.borderColor, progress),
+        bgGradient: f1.bgGradient
+      }
+
+      let scaleX = actualZoom
+      let scaleY = actualZoom / imageAspect
+
+      if (img) {
+        const processedCanvas = processImage(img, settings)
+        
+        scaleX = actualZoom * (processedCanvas.width / img.width)
+        scaleY = (actualZoom / imageAspect) * (processedCanvas.height / img.height)
 
         if (textureRef.current) {
           textureRef.current.image = processedCanvas
@@ -438,9 +700,53 @@ function App() {
       
       plane.scale.set(scaleX, scaleY, 1)
 
+      // Clear background and render scene
+      renderer.clear()
       renderer.render(scene, camera)
 
-      const dataUrl = renderer.domElement.toDataURL('image/png')
+      // Composite background and 3D scene on smaller canvas
+      tempCtx.clearRect(0, 0, exportWidth, exportHeight)
+      
+      // Draw background gradient
+      const gradientIndex = gradients.indexOf(settings.bgGradient)
+      let grad = 'white'
+      const maxRadius = Math.max(exportWidth, exportHeight)
+      
+      if (gradientIndex === 0) {
+        grad = tempCtx.createRadialGradient(exportWidth * 0.083, exportHeight * 0.216, 0, exportWidth * 0.083, exportHeight * 0.216, maxRadius)
+        grad.addColorStop(0.131, 'rgba(252,92,125,1)')
+        grad.addColorStop(0.9, 'rgba(106,130,251,1)')
+      } else if (gradientIndex === 1) {
+        grad = tempCtx.createRadialGradient(exportWidth * 0.128, exportHeight * 0.28, 0, exportWidth * 0.128, exportHeight * 0.28, maxRadius)
+        grad.addColorStop(0, 'rgba(206,155,243,1)')
+        grad.addColorStop(0.9, 'rgba(142,229,247,1)')
+      } else if (gradientIndex === 2) {
+        grad = tempCtx.createLinearGradient(0, 0, exportWidth, exportHeight)
+        grad.addColorStop(0.094, 'rgba(114,167,232,1)')
+        grad.addColorStop(0.439, 'rgba(253,129,82,1)')
+        grad.addColorStop(0.548, 'rgba(253,129,82,1)')
+        grad.addColorStop(0.863, 'rgba(249,202,86,1)')
+      } else if (gradientIndex === 3) {
+        grad = tempCtx.createRadialGradient(0, exportHeight * 0.557, 0, 0, exportHeight * 0.557, 342)
+        grad.addColorStop(0, 'rgba(185,251,192,1)')
+        grad.addColorStop(0.807, 'rgba(255,214,165,1)')
+      } else if (gradientIndex === 4) {
+        grad = tempCtx.createLinearGradient(0, 0, exportWidth, exportHeight)
+        grad.addColorStop(0.112, 'rgba(247,237,7,1)')
+        grad.addColorStop(1.0, 'rgba(0,168,219,1)')
+      } else if (gradientIndex === 5) {
+        grad = tempCtx.createRadialGradient(exportWidth * 0.1, exportHeight * 0.2, 0, exportWidth * 0.1, exportHeight * 0.2, maxRadius)
+        grad.addColorStop(0, 'rgba(20,12,239,1)')
+        grad.addColorStop(0.9, 'rgba(198,253,249,1)')
+      }
+      
+      tempCtx.fillStyle = grad
+      tempCtx.fillRect(0, 0, exportWidth, exportHeight)
+      
+      // Draw the rendered WebGL canvas on top, scaled down explicitly
+      tempCtx.drawImage(renderer.domElement, 0, 0, width, height, 0, 0, exportWidth, exportHeight)
+
+      const dataUrl = tempCanvas.toDataURL('image/png')
       frameImages.push(dataUrl)
       
       setExportProgress(Math.round((i / framesCount) * 100))
@@ -448,16 +754,24 @@ function App() {
       await new Promise(resolve => setTimeout(resolve, 10))
     }
 
+    // Add delay at the end by duplicating the last frame
+    const lastFrameUrl = frameImages[frameImages.length - 1]
+    const delayFrames = 60 // ~1.8 seconds at 0.03s interval
+    for (let i = 0; i < delayFrames; i++) {
+      frameImages.push(lastFrameUrl)
+    }
+
+    // Restore scene to current frame state
     const currentSettings = frames[currentFrame]
     const actualZoom = baseZoom * currentSettings.zoom
     
     let scaleX = actualZoom
     let scaleY = actualZoom / imageAspect
 
-    if (rawImageRef.current) {
-      const processedCanvas = processImage(rawImageRef.current, currentSettings)
-      scaleX = actualZoom * (processedCanvas.width / rawImageRef.current.width)
-      scaleY = (actualZoom / imageAspect) * (processedCanvas.height / rawImageRef.current.height)
+    if (img) {
+      const processedCanvas = processImage(img, currentSettings)
+      scaleX = actualZoom * (processedCanvas.width / img.width)
+      scaleY = (actualZoom / imageAspect) * (processedCanvas.height / img.height)
       
       if (textureRef.current) {
         textureRef.current.image = processedCanvas
@@ -473,11 +787,15 @@ function App() {
     plane.scale.set(scaleX, scaleY, 1)
     renderer.render(scene, camera)
 
+    setExportProgress(101) // Signal that we are encoding
+
     gifshot.createGIF({
       images: frameImages,
-      gifWidth: renderer.domElement.width,
-      gifHeight: renderer.domElement.height,
-      interval: 0.05,
+      gifWidth: exportWidth,
+      gifHeight: exportHeight,
+      interval: 0.03, // Reduced for smoother animation
+      sampleInterval: 5, // High quality
+      dither: true, // Smooth gradients
     }, (obj) => {
       if (!obj.error) {
         const image = obj.image;
@@ -1026,7 +1344,7 @@ function App() {
               className="flex items-center justify-center gap-1 bg-white border border-gray-300 text-[#333] rounded px-3 py-2 text-xs hover:bg-gray-50 transition-colors disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-              <span>{exporting ? `${exportProgress}%` : 'GIF'}</span>
+              <span>{exporting ? (exportProgress > 100 ? 'Encoding...' : `${exportProgress}%`) : 'GIF'}</span>
             </button>
           </div>
 
